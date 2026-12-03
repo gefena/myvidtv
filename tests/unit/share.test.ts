@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getSharePayload } from "@/lib/share";
+import { getSharePayload, getWebShareData } from "@/lib/share";
 import type { ChannelItem, PlaylistChannel, PodcastEpisodeItem, PodcastItem, VideoItem } from "@/types/library";
 
 function makeVideo(overrides: Partial<VideoItem> = {}): VideoItem {
@@ -158,5 +158,33 @@ describe("getSharePayload", () => {
     expect(getSharePayload(channel)).toBeNull();
     expect(getSharePayload(playlist)).toBeNull();
     expect(getSharePayload(podcast)).toBeNull();
+  });
+});
+
+describe("getWebShareData", () => {
+  it("keeps the URL only in url and not in text for a YouTube video", () => {
+    const payload = getSharePayload(makeVideo(), { positionSeconds: 42 });
+    expect(payload).not.toBeNull();
+    const shareData = getWebShareData(payload!);
+
+    expect(shareData).toEqual({
+      title: "Test Video",
+      text: "Test Video",
+      url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s",
+    });
+    expect(shareData.text).not.toContain(shareData.url);
+  });
+
+  it("keeps the URL only in url and not in text for a podcast episode", () => {
+    const payload = getSharePayload(makeEpisode());
+    expect(payload).not.toBeNull();
+    const shareData = getWebShareData(payload!);
+
+    expect(shareData).toEqual({
+      title: "Episode One",
+      text: "Episode One — My Podcast",
+      url: "https://example.com/episodes/one",
+    });
+    expect(shareData.text).not.toContain(shareData.url);
   });
 });
