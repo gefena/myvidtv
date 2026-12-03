@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Inter_Tight } from "next/font/google";
+import localFont from "next/font/local";
 import { Analytics } from "@vercel/analytics/next";
 import { LibraryProvider } from "@/contexts/LibraryContext";
 import "./globals.css";
@@ -9,10 +9,13 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-const interTight = Inter_Tight({
+const interTight = localFont({
+  src: "./fonts/InterTight-Variable-latin.woff2",
   variable: "--font-body",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+  display: "swap",
+  weight: "400 700",
+  // Keep the public family name identical to next/font/google's Inter_Tight.
+  declarations: [{ prop: "font-family", value: "Inter Tight" }],
 });
 
 export const metadata: Metadata = {
