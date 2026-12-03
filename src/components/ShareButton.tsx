@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { useIsMounted } from "@/hooks/useIsMounted";
 import { useIsTouch } from "@/hooks/useLayout";
 import { getItemId } from "@/hooks/usePlayer";
-import { getSharePayload, type SharePayload } from "@/lib/share";
+import { getSharePayload, getWebShareData, type SharePayload } from "@/lib/share";
 import type { LibraryItem } from "@/types/library";
 
 type ShareButtonProps = {
@@ -138,11 +138,7 @@ export function ShareButton({ item, getPositionSeconds, largeTarget }: ShareButt
 
     if (isTouch && typeof navigator !== "undefined" && typeof navigator.share === "function") {
       try {
-        await navigator.share({
-          title: payload.title,
-          text: `${payload.text}\n${payload.url}`,
-          url: payload.url,
-        });
+        await navigator.share(getWebShareData(payload));
         return;
       } catch (err) {
         if ((err as { name?: string } | null)?.name === "AbortError") {

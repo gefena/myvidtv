@@ -10,6 +10,20 @@ export type SharePayloadOptions = {
   positionSeconds?: number | null;
 };
 
+export function getWebShareData(payload: SharePayload): {
+  title: string;
+  text: string;
+  url: string;
+} {
+  // URL is not also put in `text` because that duplicates the link on Android (Galaxy S25);
+  // no confirmed target that drops `url`.
+  return {
+    title: payload.title,
+    text: payload.text,
+    url: payload.url,
+  };
+}
+
 const AUDIO_FILE_EXT_RE = /\.(mp3|m4a|aac|ogg|opus|wav)$/i;
 
 export function getSharePayload(
