@@ -17,6 +17,12 @@ export type ChannelFeedResult = {
   feed: ChannelFeed;
   fromCache: boolean;
   cachedAt?: number;
+  shortsFilterUnavailable?: boolean;
+};
+
+export type FetchChannelFeedOptions = {
+  excludeShorts?: boolean;
+  signal?: AbortSignal;
 };
 
 export class ChannelApiError extends Error {
@@ -77,19 +83,37 @@ export async function resolveChannelId(url: string): Promise<string> {
   return data.channelId;
 }
 
-export async function fetchChannelFeed(channelId: string): Promise<ChannelFeedResult> {
+export async function fetchChannelFeed(
+  channelId: string,
+  options: FetchChannelFeedOptions = {}
+): Promise<ChannelFeedResult> {
+  const { excludeShorts = false, signal } = options;
+
   try {
-    const res = await fetch(`/api/channel-feed?channelId=${encodeURIComponent(channelId)}`);
+    const params = new URLSearchParams({ channelId });
+    if (excludeShorts) {
+      params.set("excludeShorts", "1");
+    }
+
+    const res = await fetch(`/api/channel-feed?${params.toString()}`, { signal });
     if (!res.ok) {
       throw await createChannelApiError(res, () => "Could not fetch channel feed.");
     }
+
+    const shortsFilterUnavailable =
+      excludeShorts && res.headers.get("x-shorts-filter") === "unavailable";
 
     const text = await res.text();
     const parser = new DOMParser();
     const doc = parser.parseFromString(text, "application/xml");
 
+    const authorName =
+      excludeShorts && !shortsFilterUnavailable
+        ? doc.querySelector("feed > author > name")?.textContent?.trim()
+        : undefined;
     const channelName =
-      doc.querySelector("feed > title")?.textContent ?? "Unknown Channel";
+      authorName ||
+      (doc.querySelector("feed > title")?.textContent ?? "Unknown Channel");
 
     const entries = Array.from(doc.querySelectorAll("entry"));
     const videos: ChannelFeedVideo[] = entries.map((entry) => {
@@ -104,12 +128,21 @@ export async function fetchChannelFeed(channelId: string): Promise<ChannelFeedRe
 
     const channelThumbnail = videos[0]?.thumbnail ?? "";
     const feed: ChannelFeed = { channelName, channelThumbnail, videos };
-    writeCache(channelId, feed);
-    return { feed, fromCache: false };
+    writeCache(channelId, feed, { excludeShorts, shortsFilterUnavailable });
+    return { feed, fromCache: false, shortsFilterUnavailable };
   } catch (error) {
-    const entry = getCacheEntry(channelId);
+    if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) {
+      throw error;
+    }
+
+    const entry = getCacheEntry(channelId, excludeShorts);
     if (entry) {
-      return { feed: entry.feed, fromCache: true, cachedAt: entry.cachedAt };
+      return {
+        feed: entry.feed,
+        fromCache: true,
+        cachedAt: entry.cachedAt,
+        shortsFilterUnavailable: Boolean(entry.shortsFilterUnavailable),
+      };
     }
     throw error;
   }

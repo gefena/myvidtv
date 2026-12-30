@@ -8,9 +8,19 @@ export type FeedCacheEntry = {
   feed: ChannelFeed;
   cachedAt: number;
   lastAccessedAt: number;
+  shortsFilterUnavailable?: boolean;
+};
+
+export type FeedCacheWriteOptions = {
+  excludeShorts?: boolean;
+  shortsFilterUnavailable?: boolean;
 };
 
 type FeedCacheStore = Record<string, FeedCacheEntry>;
+
+export function getFeedCacheKey(channelId: string, excludeShorts = false): string {
+  return excludeShorts ? `${channelId}:no-shorts` : channelId;
+}
 
 function readStore(): FeedCacheStore {
   try {
@@ -30,11 +40,16 @@ function saveStore(store: FeedCacheStore): void {
   }
 }
 
-export function writeCache(channelId: string, feed: ChannelFeed): void {
+export function writeCache(
+  channelId: string,
+  feed: ChannelFeed,
+  options: FeedCacheWriteOptions = {}
+): void {
   try {
     const store = readStore();
     const now = Date.now();
-    const isUpdate = channelId in store;
+    const key = getFeedCacheKey(channelId, options.excludeShorts);
+    const isUpdate = key in store;
 
     if (!isUpdate && Object.keys(store).length >= CACHE_MAX_ENTRIES) {
       const lruKey = Object.entries(store).sort(
@@ -43,22 +58,28 @@ export function writeCache(channelId: string, feed: ChannelFeed): void {
       delete store[lruKey];
     }
 
-    store[channelId] = { feed, cachedAt: now, lastAccessedAt: now };
+    const entry: FeedCacheEntry = { feed, cachedAt: now, lastAccessedAt: now };
+    if (options.shortsFilterUnavailable) {
+      entry.shortsFilterUnavailable = true;
+    }
+
+    store[key] = entry;
     saveStore(store);
   } catch {
     // silently ignore
   }
 }
 
-export function getCacheEntry(channelId: string): FeedCacheEntry | null {
+export function getCacheEntry(channelId: string, excludeShorts = false): FeedCacheEntry | null {
   try {
     const store = readStore();
-    const entry = store[channelId];
+    const key = getFeedCacheKey(channelId, excludeShorts);
+    const entry = store[key];
     if (!entry) return null;
     if (Date.now() - entry.cachedAt > CACHE_MAX_AGE_MS) return null;
 
     const updated = { ...entry, lastAccessedAt: Date.now() };
-    store[channelId] = updated;
+    store[key] = updated;
     saveStore(store);
 
     return updated;

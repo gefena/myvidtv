@@ -1,5 +1,6 @@
 export const STORAGE_KEY = "myvidtv_library";
 export const FEED_CACHE_KEY = "myvidtv_channel_feed_cache";
+export const HIDE_SHORTS_KEY = "myvidtv_hide_shorts";
 
 export const PREDEFINED_TAGS = [
   "music",

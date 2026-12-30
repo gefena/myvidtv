@@ -7,6 +7,7 @@ import { useLayout } from "@/hooks/useLayout";
 import { useIsMounted } from "@/hooks/useIsMounted";
 import { fetchChannelFeed, getChannelErrorRequestId, ChannelApiError } from "@/lib/channelRss";
 import type { ChannelFeedVideo } from "@/lib/channelRss";
+import { HIDE_SHORTS_KEY } from "@/lib/constants";
 import type { WatchHistoryItem } from "@/types/library";
 
 type Props = {
@@ -26,14 +27,36 @@ function getFeedErrorMessage(code: string | undefined): string {
   }
 }
 
+function readHideShortsPreference(): boolean {
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem(HIDE_SHORTS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeHideShortsPreference(value: boolean): void {
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(HIDE_SHORTS_KEY, value ? "1" : "0");
+    }
+  } catch {
+    // storage unavailable or quota exceeded — silently ignore
+  }
+}
+
 export function ChannelBrowseModal({ channelId, channelName, watchHistory = [], onPlay, onClose }: Props) {
+  const [hideShorts, setHideShorts] = useState<boolean>(() => readHideShortsPreference());
   const [videos, setVideos] = useState<ChannelFeedVideo[]>([]);
   const [loading, setLoading] = useState(true);
   const [fromCache, setFromCache] = useState(false);
   const [cachedAt, setCachedAt] = useState<number | null>(null);
+  const [shortsFilterUnavailable, setShortsFilterUnavailable] = useState(false);
   const [error, setError] = useState<{ message: string; requestId?: string; code?: string } | null>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const isMobile = useLayout() === "phone";
   const isMounted = useIsMounted();
 
@@ -42,16 +65,33 @@ export function ChannelBrowseModal({ channelId, channelName, watchHistory = [], 
   }, [isMounted]);
 
   const load = useCallback(async () => {
+    const requestId = ++requestSeqRef.current;
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setLoading(true);
     setError(null);
     setFromCache(false);
     setCachedAt(null);
+    setShortsFilterUnavailable(false);
     try {
-      const { feed, fromCache: cached, cachedAt: cAt } = await fetchChannelFeed(channelId);
+      const {
+        feed,
+        fromCache: cached,
+        cachedAt: cAt,
+        shortsFilterUnavailable: filterUnavailable,
+      } = await fetchChannelFeed(channelId, {
+        excludeShorts: hideShorts,
+        signal: controller.signal,
+      });
+      if (requestId !== requestSeqRef.current || controller.signal.aborted) return;
       setVideos(feed.videos);
       setFromCache(cached);
       setCachedAt(cAt ?? null);
+      setShortsFilterUnavailable(Boolean(hideShorts && filterUnavailable));
     } catch (err) {
+      if (requestId !== requestSeqRef.current || controller.signal.aborted) return;
       const code = err instanceof ChannelApiError ? err.code : undefined;
       setError({
         message: getFeedErrorMessage(code),
@@ -59,13 +99,24 @@ export function ChannelBrowseModal({ channelId, channelName, watchHistory = [], 
         code,
       });
     } finally {
-      setLoading(false);
+      if (requestId === requestSeqRef.current && !controller.signal.aborted) {
+        setLoading(false);
+      }
     }
-  }, [channelId]);
+  }, [channelId, hideShorts]);
 
   useEffect(() => {
     void load();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [load]);
+
+  const handleToggleHideShorts = () => {
+    const next = !hideShorts;
+    writeHideShortsPreference(next);
+    setHideShorts(next);
+  };
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.repeat) onClose(); };
@@ -115,6 +166,7 @@ export function ChannelBrowseModal({ channelId, channelName, watchHistory = [], 
         <div
           style={{
             display: "flex",
+            flexWrap: isMobile ? "wrap" : "nowrap",
             alignItems: "center",
             justifyContent: "space-between",
             gap: "8px",
@@ -123,7 +175,7 @@ export function ChannelBrowseModal({ channelId, channelName, watchHistory = [], 
             flexShrink: 0,
           }}
         >
-          <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
             <span style={{ fontWeight: 600, fontSize: "15px", color: "var(--text)" }}>
               {channelName}
             </span>
@@ -136,11 +188,61 @@ export function ChannelBrowseModal({ channelId, channelName, watchHistory = [], 
               padding: "2px 6px",
               borderRadius: "4px",
               letterSpacing: "0.04em",
+              whiteSpace: "nowrap",
             }}>
               CHANNEL
             </span>
           </div>
+          <div
+            style={
+              isMobile
+                ? { order: 3, flexBasis: "100%", display: "flex", alignItems: "center" }
+                : { display: "flex", alignItems: "center", flexShrink: 0 }
+            }
+          >
+            <button
+              type="button"
+              role="switch"
+              aria-checked={hideShorts}
+              className="hide-shorts-toggle"
+              onClick={handleToggleHideShorts}
+              onKeyDown={(e) => {
+                if (e.key === " " || e.key === "Enter") {
+                  e.stopPropagation();
+                }
+              }}
+            >
+              <span>Hide Shorts</span>
+              <span
+                aria-hidden="true"
+                style={{
+                  position: "relative",
+                  display: "inline-block",
+                  width: "28px",
+                  height: "16px",
+                  borderRadius: "9999px",
+                  background: hideShorts ? "var(--violet)" : "var(--border)",
+                  transition: "background-color 0.15s",
+                  flexShrink: 0,
+                }}
+              >
+                <span
+                  style={{
+                    position: "absolute",
+                    top: "2px",
+                    left: hideShorts ? "14px" : "2px",
+                    width: "12px",
+                    height: "12px",
+                    borderRadius: "9999px",
+                    background: "var(--text)",
+                    transition: "left 0.15s",
+                  }}
+                />
+              </span>
+            </button>
+          </div>
           <button
+            type="button"
             onClick={onClose}
             aria-label="Close"
             title="Close"
@@ -153,8 +255,9 @@ export function ChannelBrowseModal({ channelId, channelName, watchHistory = [], 
               lineHeight: 1,
               flexShrink: 0,
               ...(isMobile && {
-                minWidth: "40px",
-                minHeight: "40px",
+                order: 2,
+                minWidth: "44px",
+                minHeight: "44px",
                 display: "inline-flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -195,6 +298,23 @@ export function ChannelBrowseModal({ channelId, channelName, watchHistory = [], 
               >
                 Retry
               </button>
+            </div>
+          )}
+
+          {!loading && !error && hideShorts && shortsFilterUnavailable && (
+            <div
+              role="status"
+              style={{
+                margin: "0 0 8px",
+                padding: "8px 12px",
+                borderRadius: "6px",
+                background: "var(--surface-2)",
+                border: "1px solid var(--border-hi)",
+                fontSize: "12px",
+                color: "var(--text-dim)",
+              }}
+            >
+              Shorts filter unavailable for this channel
             </div>
           )}
 
